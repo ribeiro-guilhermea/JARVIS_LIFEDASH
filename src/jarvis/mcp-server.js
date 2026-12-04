@@ -18,7 +18,8 @@ Regras:
 - Antes de concluir uma tarefa citada de forma vaga, use listar_tarefas; se houver mais de uma candidata, pergunte qual é.
 - Antes de criar uma nota, use notas_buscar. Se já existir nota sobre o assunto, prefira notas_acrescentar ou notas_relacionar.
 - Depois de gravar algo, confirme ao usuário exatamente o que foi feito (id da tarefa, caminho da nota, XP).
-- Não existe ferramenta para apagar: se o usuário pedir exclusão, oriente a fazer pelo painel.`;
+- Não existe ferramenta para apagar: se o usuário pedir exclusão, oriente a fazer pelo painel.
+- A pasta biblioteca/ guarda os livros do usuário (biblioteca/principal: negócios, marketing, mentalidade; biblioteca/academico: faculdade). Ela é só para leitura. Ao usar um livro, diga o título, o autor e a página no formato [p. X]. Essa é a página do PDF: para citação acadêmica, avise que a página impressa precisa ser conferida.`;
 
 // ---------- cliente da API do painel ----------
 async function api(method, path, body) {
@@ -209,9 +210,9 @@ const TOOLS = [
   },
   {
     name: 'notas_buscar', write: false,
-    description: 'Pesquisa nas notas do Obsidian (ideias, projetos, decisões, desempenho, rotinas). Tolerante a acentos e a partes de palavras. Use antes de criar nota e quando o usuário não lembra o nome.',
-    inputSchema: { type: 'object', properties: { termos: str('Palavras-chave.'), tipo: { type: 'string', enum: ['ideia', 'projeto', 'decisao', 'desempenho', 'rotina'] }, limite: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['termos'] },
-    run: async ({ termos, tipo, limite }) => api('GET', `/api/notes/search${qs({ q: termos, type: tipo, limit: limite })}`),
+    description: 'Pesquisa nas notas do Obsidian: ideias, projetos, decisões, desempenho, rotinas e a biblioteca de livros (pasta biblioteca/). Tolerante a acentos e a partes de palavras. Use antes de criar nota, quando o usuário não lembra o nome e para buscar o que os livros dizem sobre um assunto.',
+    inputSchema: { type: 'object', properties: { termos: str('Palavras-chave.'), tipo: { type: 'string', enum: ['ideia', 'projeto', 'decisao', 'desempenho', 'rotina'] }, pasta: str('Opcional. Limita a uma pasta: "biblioteca/principal" (negócios, marketing, mentalidade), "biblioteca/academico" (faculdade e citações) ou "biblioteca" (todos os livros).'), limite: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['termos'] },
+    run: async ({ termos, tipo, pasta, limite }) => api('GET', `/api/notes/search${qs({ q: termos, type: tipo, pasta, limit: limite })}`),
   },
   {
     name: 'notas_recentes', write: false,

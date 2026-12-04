@@ -97,3 +97,39 @@ test('notas escritas à mão com YAML complexo não têm o cabeçalho reescrito'
   assert.ok(out.startsWith('---\ntitulo: Manual\nextra:\n  aninhado: valor\n---\n'));
   assert.match(out, /novo\n$/);
 });
+
+test('cache: só relê as notas que mudaram e percebe mudanças feitas fora do Jarvis', () => {
+  const dir = makeVault();
+  fs.mkdirSync(path.join(dir, 'biblioteca'));
+  fs.writeFileSync(path.join(dir, 'biblioteca', 'Livro.md'), '# Livro\n\nReciprocidade e prova social.');
+  const v = new Vault(dir);
+  assert.equal(v.search('reciprocidade').length, 1);
+
+  const lidos = [];
+  const original = fs.readFileSync;
+  fs.readFileSync = (f, ...a) => { lidos.push(String(f)); return original(f, ...a); };
+  try { assert.equal(v.search('prova social').length, 1); } finally { fs.readFileSync = original; }
+  assert.ok(!lidos.some((f) => f.endsWith('Livro.md')), 'não relê nota sem mudança');
+
+  fs.writeFileSync(path.join(dir, 'biblioteca', 'Livro.md'), '# Livro\n\nEscassez e autoridade, agora com mais texto.');
+  assert.equal(v.search('reciprocidade').length, 0);
+  assert.equal(v.search('escassez').length, 1);
+  fs.writeFileSync(path.join(dir, 'biblioteca', 'Outro.md'), '# Outro\n\nEscassez também.');
+  assert.equal(v.search('escassez').length, 2);
+  fs.rmSync(path.join(dir, 'biblioteca', 'Outro.md'));
+  assert.equal(v.search('escassez').length, 1);
+});
+
+test('busca pode ser limitada a uma pasta e recusa pastas inválidas', () => {
+  const dir = makeVault();
+  for (const c of ['principal', 'academico']) {
+    fs.mkdirSync(path.join(dir, 'biblioteca', c), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'biblioteca', c, `${c}.md`), `# ${c}\n\nEstratégia competitiva.`);
+  }
+  const v = new Vault(dir);
+  assert.equal(v.search('estrategia').length, 2);
+  assert.deepEqual(v.search('estrategia', { pasta: 'biblioteca/academico' }).map((r) => r.path), ['biblioteca/academico/academico.md']);
+  assert.equal(v.search('estrategia', { pasta: 'biblioteca/acad' }).length, 0, 'pasta é exata, não prefixo de nome');
+  assert.throws(() => v.search('estrategia', { pasta: '../fora' }), (e) => e.status === 400);
+  assert.throws(() => v.search('estrategia', { pasta: '.obsidian' }), (e) => e.status === 400);
+});

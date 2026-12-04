@@ -114,7 +114,7 @@ export function createServer({ config, core, vault }) {
 
   route('GET', '/api/notes/status', () => vault.status());
   route('POST', '/api/notes/init', () => vault.ensureFolders());
-  route('GET', '/api/notes/search', ({ query }) => vault.search(query.q, { type: query.type || undefined, limit: Number(query.limit) || 10 }));
+  route('GET', '/api/notes/search', ({ query }) => vault.search(query.q, { type: query.type || undefined, limit: Number(query.limit) || 10, pasta: query.pasta || undefined }));
   route('GET', '/api/notes/recent', ({ query }) => vault.listRecent({ type: query.type || undefined, limit: Number(query.limit) || 10 }));
   route('GET', '/api/notes/read', ({ query }) => vault.readNote(query.path));
   route('POST', '/api/notes', ({ body }) => vault.createNote(body));

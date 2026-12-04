@@ -89,6 +89,8 @@ function stamp() {
 export class Vault {
   constructor(root) {
     this.root = root ? path.resolve(root) : '';
+    // Notas já lidas, em memória: cada busca só relê as que mudaram (importante com vaults grandes).
+    this.cache = new Map();
   }
 
   status() {
@@ -149,17 +151,27 @@ export class Vault {
     }
   }
 
+  // Lê todas as notas. Usa o cache: só abre de novo as que mudaram (data ou tamanho).
   loadAll() {
     const out = [];
+    const seen = new Set();
     for (const f of this.walk()) {
       if (out.length >= MAX_FILES) break;
       let st;
       try { st = fs.statSync(f.abs); } catch { continue; }
       if (st.size > MAX_FILE_BYTES) continue;
-      const raw = fs.readFileSync(f.abs, 'utf8');
-      const parsed = parseNote(raw);
-      out.push({ ...f, mtime: st.mtime, raw, ...parsed, title: titleOf(f.rel, parsed) });
+      seen.add(f.rel);
+      let entry = this.cache.get(f.rel);
+      if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+        let raw;
+        try { raw = fs.readFileSync(f.abs, 'utf8'); } catch { continue; }
+        entry = { mtimeMs: st.mtimeMs, size: st.size, raw };
+        this.cache.set(f.rel, entry);
+      }
+      if (!entry.note) entry.note = buildNote(f, entry);
+      out.push(entry.note);
     }
+    for (const rel of [...this.cache.keys()]) if (!seen.has(rel)) this.cache.delete(rel);
     return out;
   }
 
@@ -172,7 +184,7 @@ export class Vault {
     const title = titleOf(r, parsed);
     const stem = path.basename(r, '.md');
     const backlinks = this.loadAll()
-      .filter((n) => n.rel !== r && wikiLinks(n.body).some((l) => fold(l) === fold(stem)))
+      .filter((n) => n.rel !== r && n.folded.links.includes(fold(stem)))
       .map((n) => ({ path: n.rel, title: n.title }));
     return {
       path: r,
@@ -187,19 +199,20 @@ export class Vault {
 
   // Busca tolerante: ignora acentos e maiúsculas, aceita partes de palavras
   // (ex.: "decis" encontra "decisão" e "decisões") e ordena por relevância.
-  search(query, { type, limit = 10 } = {}) {
+  // `pasta` restringe a busca a uma pasta do vault (ex.: "biblioteca/academico").
+  search(query, { type, limit = 10, pasta } = {}) {
     this.ensureReady();
     const terms = fold(query || '').split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
     if (!terms.length) throw invalid('Informe palavras para pesquisar.');
     const folder = type ? NOTE_TYPES[type]?.folder : null;
     if (type && !folder) throw invalid(`Tipo inválido. Use: ${Object.keys(NOTE_TYPES).join(', ')}.`);
+    const prefix = pasta ? this.folderPrefix(pasta) : null;
     const now = Date.now();
     const results = [];
     for (const n of this.loadAll()) {
       if (folder && !n.rel.startsWith(folder + '/')) continue;
-      const title = fold(n.title + ' ' + n.rel);
-      const tags = fold([].concat(n.meta.tags || []).join(' '));
-      const body = fold(n.body);
+      if (prefix && !n.rel.startsWith(prefix)) continue;
+      const { title, tags, body } = n.folded;
       let score = 0;
       let matched = 0;
       for (const t of terms) {
@@ -224,10 +237,20 @@ export class Vault {
         tags: [].concat(n.meta.tags || []),
         updated_at: n.mtime.toISOString(),
         score,
-        snippet: snippet(n.body, terms),
+        body: n.body,
       });
     }
-    return results.sort((a, b) => b.score - a.score || b.updated_at.localeCompare(a.updated_at)).slice(0, Math.min(limit, 50));
+    // O trecho de exemplo só é montado para os resultados que serão devolvidos.
+    return results
+      .sort((a, b) => b.score - a.score || b.updated_at.localeCompare(a.updated_at))
+      .slice(0, Math.min(limit, 50))
+      .map(({ body, ...r }) => ({ ...r, snippet: snippet(body, terms) }));
+  }
+
+  folderPrefix(pasta) {
+    const parts = String(pasta).replace(/\\/g, '/').split('/').map((p) => p.trim()).filter(Boolean);
+    if (!parts.length || parts.some((p) => p === '..' || p.startsWith('.'))) throw invalid('Pasta inválida.');
+    return parts.join('/') + '/';
   }
 
   listRecent({ type, limit = 10 } = {}) {
@@ -344,6 +367,25 @@ export class Vault {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, raw);
   }
+}
+
+// Nota pronta para busca: cabeçalho interpretado e textos já sem acentos (calculados uma vez).
+function buildNote(f, entry) {
+  const parsed = parseNote(entry.raw);
+  const title = titleOf(f.rel, parsed);
+  return {
+    ...f,
+    mtime: new Date(entry.mtimeMs),
+    raw: entry.raw,
+    ...parsed,
+    title,
+    folded: {
+      title: fold(title + ' ' + f.rel),
+      tags: fold([].concat(parsed.meta.tags || []).join(' ')),
+      body: fold(parsed.body),
+      links: wikiLinks(parsed.body).map(fold),
+    },
+  };
 }
 
 function titleOf(rel, parsed) {
